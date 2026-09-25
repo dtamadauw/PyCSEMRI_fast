@@ -9,6 +9,7 @@ CMakeFiles/
 _deps/
 
 # Compiled binaries
+*.a
 *.so
 *.pyd
 *.dll
