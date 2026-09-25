@@ -11,11 +11,12 @@ from pycsemri.fwFit_VarproLS_1r2star import fwFit_VarproLS_1r2star
 from pycsemri.calculate_snr_from_fit import calculate_snr_from_fit
 from pycsemri.estimate_snr_threshold import estimate_snr_threshold
 from pycsemri.confidenceMap import generate_confidence_map_dicoms
+from pycsemri.VARPRO_LUT import VARPRO_LUT
 
 #%% Cell 1: Import libraries and create data
 
 # Open the HDF5 file
-file = h5py.File('/home/dxt005/home/004_ConfidenceMap/data_validation/EXAM_26429_UWMR3_2022_07_07/IDEAL/IdealChanCombData_26429_3.h5', 'r')
+file = h5py.File('PATH TO CHANNELCOMB H5 FILE', 'r')
 
 xres = file['Header']['ImageXRes'][0]
 yres = file['Header']['ImageYRes'][0]
@@ -65,7 +66,7 @@ algoParams = {
     'size_clique':1,
     'range_r2star':np.array([0, 1000]),
     'NUM_R2STARS':11,
-    'range_fm':np.array([-600, 600]),
+    'range_fm':np.array([-250, 250]),
     'NUM_FMS':101,
     'NUM_ITERS':40,
     'SUBSAMPLE':4,#4
@@ -73,8 +74,11 @@ algoParams = {
     'LMAP_POWER':2,
     'lambda':0.02,
     'LMAP_EXTRA':0.02,
+    'mu':0,
+    'mask_threshold':0,
     'TRY_PERIODIC_RESIDUAL':0
 }
+
 
 imDataParams = {
     'TE': TEs,
@@ -83,7 +87,7 @@ imDataParams = {
     'images':np.array([0, 0])
 }
 
-
+water3D = np.zeros((xres, yres, nslices))
 R2s3D = np.zeros((xres, yres, nslices))
 PDFF3D = np.zeros((xres, yres, nslices))
 snr_map = np.zeros((xres, yres, nslices))
@@ -102,7 +106,9 @@ for sl in range(1,ims.shape[3]):
       
     imDataParams['images'] = ims[:,:,:,sl].reshape(xres, yres, 1, 1, nTE,1)
       
-    initParams = fw_i2cm1i_graphcut(imDataParams, algoParams)
+    #initParams = fw_i2cm1i_graphcut(imDataParams, algoParams)
+    initParams = VARPRO_LUT(imDataParams, algoParams)
+
     mask = create_robust_mask(np.abs(ims[:,:,0,sl]), percentile_low=0, percentile_high=50)
     initParams['masksignal'] = mask
 
@@ -111,6 +117,7 @@ for sl in range(1,ims.shape[3]):
 
     R2s3D[:,:,sl] = outParams['r2starmap']
     PDFF3D[:,:,sl] = computeFF( outParams )
+    water3D[:,:,sl] = outParams['water_amp']
 
     snr_map[:,:,sl] = calculate_snr_from_fit(imDataParams, outParams)
     required_snr_for_pdff[:,:,sl] = snr_pdff.ev(R2s3D[:,:,sl], PDFF3D[:,:,sl])
@@ -121,12 +128,12 @@ for sl in range(1,ims.shape[3]):
 #%% Cell 1: Import libraries and create data
 
 
-dcm_ref_dir = '/home/dxt005/home/004_ConfidenceMap/data_validation/EXAM_26429_UWMR3_2022_07_07/26429_07072022/003/'
-dcm_out_dir = './test_out/'
+dcm_ref_dir = 'PATH TO REF DICOM'
+dcm_out_dir = './'
 
 
 generate_confidence_map_dicoms(
-    ims, PDFF3D, R2s3D, snr_map, imDataParams,
+    ims, water3D, PDFF3D, R2s3D, snr_map, imDataParams,
     required_snr_for_pdff, required_snr_for_r2s,
     dcm_ref_dir,
     dcm_out_dir,

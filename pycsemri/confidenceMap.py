@@ -47,6 +47,7 @@ def _get_dicom_header_info(directory_path):
     # Read the full DICOM header
     try:
         ds = pydicom.dcmread(dicom_file_path)
+        ds.remove_private_tags()
         
         # Safely extract the required tags using the .get() method
         header_info = {
@@ -66,9 +67,11 @@ def _get_dicom_header_info(directory_path):
 
         header_info['RO_size'] = acq_mat[0]
         header_info['PE_size'] = acq_mat[1]
-        header_info['AcquisitionTime'] = ds[0x0019, 0x105A].value * 1e-6
+        try:
+            header_info['AcquisitionTime'] = ds[0x0019, 0x105A].value * 1e-6
+        except (KeyError, AttributeError, Exception):
+            header_info['AcquisitionTime'] = 0 * 1e-6
         
-
         return header_info, dicom_file_path
 
     except Exception as e:
