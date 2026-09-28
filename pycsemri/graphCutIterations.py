@@ -27,13 +27,21 @@ def _get_lib():
     elif sys.platform.startswith('darwin'): # macOS
         lib_name = 'libgraphCutIterations.dylib'
 
-    if has_modern_resources:
-        lib_path = resources.files('pycsemri').joinpath(lib_name)
-        with resources.as_file(lib_path) as path:
-            lib = ctypes.CDLL(str(path))
-    else:
-        with resources.path('pycsemri', lib_name) as path:
-            lib = ctypes.CDLL(str(path))
+    lib = None
+    candidate_names = [lib_name, 'libgraphCutIterations_fast.so']
+    for cand in candidate_names:
+        try:
+            if has_modern_resources:
+                lib_path = resources.files('pycsemri').joinpath(cand)
+                with resources.as_file(lib_path) as path:
+                    lib = ctypes.CDLL(str(path))
+            else:
+                with resources.path('pycsemri', cand) as path:
+                    lib = ctypes.CDLL(str(path))
+            if lib is not None:
+                break
+        except Exception:
+            continue
 
     lib.graphCutIterations_c_wrapper.argtypes = [
         ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,

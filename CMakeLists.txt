@@ -29,4 +29,5 @@ FetchContent_MakeAvailable(boost)
 add_subdirectory(libuwwfs)
 add_subdirectory(libgraphCutIterations)
 add_subdirectory(libdecomposeGivenFieldMapAndDampings)
+add_subdirectory(libestimateR2starGivenFieldmap)
 

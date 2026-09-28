@@ -8,7 +8,7 @@ with open("README.md", "r", encoding="utf-8") as fh:
 
 setup(
     name="pycsemri",
-    version="0.2.6", # It's good practice to bump the version for new changes
+    version="0.2.7", # Bump version for estimateR2starGivenFieldmap and computeResidual acceleration
     description="A package for CSEMRI with C++ accelerated components.",
     long_description=long_description,
     long_description_content_type="text/markdown",
