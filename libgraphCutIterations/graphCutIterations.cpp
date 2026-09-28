@@ -196,16 +196,114 @@ void graphCutIterations_cpp(
     write_debug_data_vec(initial_prefix + "_TE.txt", TE);
 #endif
 
-    VectorXd stepoffset_vec(sx * sy);
-    for(int i=0; i < sx*sy; ++i) stepoffset_vec(i) = i * numLocalMin;
+    VectorXd offset(sx * sy);
+    for(int i = 0; i < sx * sy; ++i) offset(i) = i * num_fms;
+
+    Eigen::TensorMap<const Eigen::Tensor<double, 3, Eigen::RowMajor>> residual_tensor_pre(residual_data, num_fms, sx, sy);
+    VectorXd residual1D(num_fms * sx * sy);
+    int k_res = 0;
+    for (int j = 0; j < sy; ++j) {
+        for (int i = 0; i < sx; ++i) {
+            for (int l = 0; l < num_fms; ++l) {
+                residual1D(k_res++) = residual_tensor_pre(l, i, j);
+            }
+        }
+    }
+
+    // Define types for the Boost Graph
+    typedef boost::adjacency_list_traits<boost::vecS, boost::vecS, boost::directedS> traits;
+
+    typedef boost::adjacency_list<boost::vecS, boost::vecS, boost::directedS,
+        // Vertex properties bundle
+        boost::property<boost::vertex_name_t, std::string,
+        boost::property<boost::vertex_index_t, long,
+            boost::property<boost::vertex_color_t, boost::default_color_type,
+            boost::property<boost::vertex_distance_t, long,
+                boost::property<boost::vertex_predecessor_t, traits::edge_descriptor> > > > >,
+
+        // Edge properties bundle
+        boost::property<boost::edge_capacity_t, int,
+        boost::property<boost::edge_residual_capacity_t, int,
+            boost::property<boost::edge_reverse_t, traits::edge_descriptor> > >
+    > GraphType;
+
+    int num_pixel_nodes = sx * sy;
+    GraphType g(num_pixel_nodes + 2);
+    auto source = boost::vertex(num_pixel_nodes, g);
+    auto sink = boost::vertex(num_pixel_nodes + 1, g);
+
+    boost::property_map<GraphType, boost::edge_capacity_t>::type capacity = boost::get(boost::edge_capacity, g);
+    boost::property_map<GraphType, boost::edge_reverse_t>::type rev = boost::get(boost::edge_reverse, g);
+
+    // Pre-create source edges
+    std::vector<traits::edge_descriptor> source_edges(num_pixel_nodes);
+    for (int i = 0; i < num_pixel_nodes; ++i) {
+        auto u = source;
+        auto v = boost::vertex(i, g);
+        auto e1 = boost::add_edge(u, v, g);
+        auto e2 = boost::add_edge(v, u, g);
+        capacity[e1.first] = 0;
+        capacity[e2.first] = 0;
+        rev[e1.first] = e2.first;
+        rev[e2.first] = e1.first;
+        source_edges[i] = e1.first;
+    }
+
+    // Pre-create sink edges
+    std::vector<traits::edge_descriptor> sink_edges(num_pixel_nodes);
+    for (int i = 0; i < num_pixel_nodes; ++i) {
+        auto u = boost::vertex(i, g);
+        auto v = sink;
+        auto e1 = boost::add_edge(u, v, g);
+        auto e2 = boost::add_edge(v, u, g);
+        capacity[e1.first] = 0;
+        capacity[e2.first] = 0;
+        rev[e1.first] = e2.first;
+        rev[e2.first] = e1.first;
+        sink_edges[i] = e1.first;
+    }
+
+    // Pre-create cross edges
+    struct PreCrossEdge {
+        int ki;
+        int kj;
+        double dist_inv;
+        traits::edge_descriptor edge;
+    };
+    std::vector<PreCrossEdge> cross_edges;
+    for (int dx = -size_clique; dx <= size_clique; ++dx) {
+        for (int dy = -size_clique; dy <= size_clique; ++dy) {
+            double dist_sq = static_cast<double>(dx * dx + dy * dy);
+            if (dist_sq == 0) continue;
+            double dist_inv = 1.0 / std::sqrt(dist_sq);
+            for (int c = 0; c < sy; ++c) {
+                int c_prime = c + dy;
+                if (c_prime < 0 || c_prime >= sy) continue;
+                for (int r = 0; r < sx; ++r) {
+                    int r_prime = r + dx;
+                    if (r_prime < 0 || r_prime >= sx) continue;
+                    int ki = c * sx + r;
+                    int kj = c_prime * sx + r_prime;
+                    auto u = boost::vertex(ki, g);
+                    auto v = boost::vertex(kj, g);
+                    auto e1 = boost::add_edge(u, v, g);
+                    auto e2 = boost::add_edge(v, u, g);
+                    capacity[e1.first] = 0;
+                    capacity[e2.first] = 0;
+                    rev[e1.first] = e2.first;
+                    rev[e2.first] = e1.first;
+                    cross_edges.push_back({ki, kj, dist_inv, e1.first});
+                }
+            }
+        }
+    }
+
     double prob_bigJump = 1.0;
+    VectorXd valsh = VectorXd::Zero(num_pixel_nodes);
+    VectorXd valsv = VectorXd::Zero(num_pixel_nodes);
+    std::vector<double> cross_vals(cross_edges.size());
 
     for (int kg = 1; kg <= num_iters; ++kg) {
-#ifdef DEBUG_GC
-        std::cout << "--- C++: Iteration " << kg << " ---" << std::endl;
-        std::string iter_prefix = output_dir + "/cpp_iter_" + std::to_string(kg);
-#endif
-        
         if (kg == 1 && STARTBIG) {
             lambdamap = lambda_val * lmap;
             prob_bigJump = 1.0;
@@ -217,224 +315,140 @@ void graphCutIterations_cpp(
         int cur_sign = (kg % 2 == 0) ? 1 : -1;
         MatrixXd cur_step(sx, sy);
 
-#ifdef DEBUG_GC
-        write_debug_data(iter_prefix + "_lambdamap.txt", lambdamap);
-        write_debug_data(iter_prefix + "_cur_ind_start.txt", cur_ind);
-        write_debug_data(iter_prefix + "_cur_sign.txt", VectorXd::Constant(1, cur_sign));
-#endif
-        auto cur_step1d = flatten_F_style(cur_step);
-        auto cur_ind1d = flatten_F_style(cur_ind);
-        
-
         double rn = dis(gen);
-#ifdef DEBUG_GC
-        printf("RN=%f/", rn);
-        if(kg > 15) prob_bigJump = 0.0;//Debug
-        else prob_bigJump = 1.0;
-        prob_bigJump = 1.0;
-#endif
         if (rn < prob_bigJump) {
-#ifdef DEBUG_GC
-             printf("C++: prob_bigJump TRUE\n");
-#endif
-             Tensor3d repCurInd_tensor(numLocalMin, sx, sy);
-             for(long r=0; r<numLocalMin; ++r) {
-                 for(int c=0; c<sy; ++c) for(int i=0; i<sx; ++i) {
-                     repCurInd_tensor(r,i,c) = cur_ind(i,c);
-                 }
-             }
-
-             Eigen::Tensor<bool, 3, Eigen::RowMajor> stepLocator_bool_tensor;
-             if(cur_sign > 0) {
-                 stepLocator_bool_tensor = (repCurInd_tensor + 20/dfm >= resLocalMinima_tensor) && (resLocalMinima_tensor > 0.0);
-             } else {
-                 stepLocator_bool_tensor = (repCurInd_tensor - 20/dfm > resLocalMinima_tensor) && (resLocalMinima_tensor > 0.0);
-             }
-            
-            Eigen::array<int, 1> sum_axis = {0};
-            Eigen::Tensor<double, 2, Eigen::RowMajor> stepLocator_tensor_sum = stepLocator_bool_tensor.cast<double>().sum(sum_axis);
-            MatrixXd stepLocator = Eigen::Map<MatrixXd>(stepLocator_tensor_sum.data(), sx, sy);
-            if(cur_sign > 0) stepLocator.array() += 1;
-             
-            MatrixXb validStep(sx, sy);
-            if(cur_sign > 0) for(int i=0; i<sx*sy; ++i) validStep(i) = masksignal(i) && (stepLocator(i) <= numMinimaPerVoxel(i));
-            else for(int i=0; i<sx*sy; ++i) validStep(i) = masksignal(i) && (stepLocator(i) >= 1);
-             
-            VectorXd resLocalMinima1D(numLocalMin * sx * sy);
-            int count = 0;
-            for (int j = 0; j < sy; ++j) for (int i = 0; i < sx; ++i) for (long l = 0; l < numLocalMin; ++l) {
-                resLocalMinima1D(count++) = resLocalMinima_tensor(l, i, j);
-            }
-
-            MatrixXd nextValue = MatrixXd::Zero(sx, sy);
-            
-            auto nextValue1D = flatten_F_style(nextValue);
-            auto stepLocator1D = flatten_F_style(stepLocator);
-            auto validStep_flat = flatten_F_style(validStep);
-
-
-            for(int i=0; i<sx*sy; ++i) {
-                if(validStep_flat(i)) {
-                    long next_ind = static_cast<long>(stepoffset_vec(i) + stepLocator1D(i) - 1);
-                    if(next_ind >=0 && next_ind < resLocalMinima1D.size()) {
-                        nextValue1D(i) = resLocalMinima1D(next_ind);
+            double nosignal_jump = (dis(gen) < 0.5) ? cur_sign * round(abs(deltaF(1)) / dfm) : cur_sign * abs(round((period - abs(deltaF(1))) / dfm));
+            for (int c = 0; c < sy; ++c) {
+                for (int r = 0; r < sx; ++r) {
+                    if (!masksignal(r, c)) {
+                        cur_step(r, c) = nosignal_jump;
+                        continue;
+                    }
+                    double cur_val = cur_ind(r, c);
+                    int cnt = 0;
+                    int num_min = static_cast<int>(numMinimaPerVoxel(r, c));
+                    for (int l = 0; l < num_min; ++l) {
+                        double m = resLocalMinima_tensor(l, r, c);
+                        if (m > 0.0) {
+                            if (cur_sign > 0 && (cur_val + 20.0 / dfm >= m)) {
+                                cnt++;
+                            } else if (cur_sign < 0 && (cur_val - 20.0 / dfm > m)) {
+                                cnt++;
+                            }
+                        }
+                    }
+                    int loc = (cur_sign > 0) ? (cnt + 1) : cnt;
+                    bool valid = (cur_sign > 0) ? (loc <= num_min) : (loc >= 1);
+                    if (valid) {
+                        double next_val = resLocalMinima_tensor(loc - 1, r, c);
+                        cur_step(r, c) = next_val - cur_val;
+                    } else {
+                        cur_step(r, c) = nosignal_jump;
                     }
                 }
             }
-            nextValue = reshape_to_F_style_2D(nextValue1D, sx, sy);//Eigen::Map<MatrixXd>(nextValue1D.data(),sx, sy);
-
-#ifdef DEBUG_GC
-            write_debug_data(iter_prefix + "_stepLocator1D.txt", stepLocator1D);
-            write_debug_data(iter_prefix + "_validStep_flat.txt", validStep_flat.cast<int>());
-            write_debug_data(iter_prefix + "_cur_ind1d.txt", cur_ind1d);
-            write_debug_data(iter_prefix + "_nextValue.txt", nextValue);
-            write_debug_data(iter_prefix + "_nextValue1D.txt", nextValue1D);
-#endif
-
-
-            //auto cur_step1d = flatten_F_style(cur_step);
-            
-            double nosignal_jump = (dis(gen) < 0.5) ? cur_sign * round(abs(deltaF(1)) / dfm) : cur_sign * abs(round((period - abs(deltaF(1))) / dfm));
-            
-            for(int i=0; i<sx*sy; ++i) {
-                if(validStep_flat(i)) {
-                    cur_step1d(i) = nextValue1D(i) - cur_ind1d(i);
-                } else {
-                    cur_step1d(i) = nosignal_jump;
-                }
-            }
-            cur_step = reshape_to_F_style_2D(cur_step1d, sx, sy);//Eigen::Map<MatrixXd>(cur_step1d.data(), sx, sy);
-
-
-
         } else {
-#ifdef DEBUG_GC
-            printf("C++: prob_bigJump FALSE\n");
-            write_debug_data(iter_prefix + "_cur_sign.txt", VectorXd::Constant(1, cur_sign));
-#endif
             double rnd_numf = std::ceil(std::abs(normal_dis(gen) * 3.0));
             double all_jump = cur_sign * rnd_numf;
             cur_step = MatrixXd::Constant(sx, sy, all_jump);
             MatrixXd nextValue = cur_ind + cur_step;
-            for(int i=0; i<sx*sy; ++i) {
+            for(int i = 0; i < sx * sy; ++i) {
                 if(cur_sign > 0 && nextValue(i) > num_fms) cur_step(i) = num_fms - cur_ind(i);
                 else if (cur_sign < 0 && nextValue(i) < 1) cur_step(i) = 1 - cur_ind(i);
             }
-
-            cur_step1d = flatten_F_style(cur_step);
-            cur_ind1d = flatten_F_style(cur_ind);
         }
 
-        
-        std::vector<double> A_values;
-        std::vector<int> A_rows, A_cols;
-        auto lambdamap1d = flatten_F_style(lambdamap);
-        createExpansionGraphVARPRO_fast_cpp(residual_data, num_fms, sx, sy, dfm, lambdamap1d.data(), size_clique, cur_ind1d.data(), cur_step1d.data(), A_values, A_rows, A_cols);
+        auto cur_step1d = flatten_F_style(cur_step);
+        auto cur_ind1d = flatten_F_style(cur_ind);
 
-        
-        // Define types for the Boost Graph
-        typedef boost::adjacency_list_traits<boost::vecS, boost::vecS, boost::directedS> traits;
+        MatrixXd factor = lambdamap.array() * (dfm * dfm);
+        VectorXd factor1d = flatten_F_style(factor);
+        VectorXd step_ind1d = cur_ind1d + cur_step1d;
 
-        typedef boost::adjacency_list<boost::vecS, boost::vecS, boost::directedS,
-            // Vertex properties bundle
-            boost::property<boost::vertex_name_t, std::string,
-            boost::property<boost::vertex_index_t, long,
-                boost::property<boost::vertex_color_t, boost::default_color_type,
-                boost::property<boost::vertex_distance_t, long,
-                    boost::property<boost::vertex_predecessor_t, traits::edge_descriptor> > > > >,
+        valsh.setZero();
+        valsv.setZero();
+        double max_cross = 0.0;
 
-            // Edge properties bundle
-            boost::property<boost::edge_capacity_t, int,
-            boost::property<boost::edge_residual_capacity_t, int,
-                boost::property<boost::edge_reverse_t, traits::edge_descriptor> > >
-        > GraphType;
+        for (size_t m = 0; m < cross_edges.size(); ++m) {
+            const auto& ce = cross_edges[m];
+            double curfactor = std::min(factor1d(ce.ki), factor1d(ce.kj));
+            double diff_cur = cur_ind1d(ce.ki) - cur_ind1d(ce.kj);
+            double diff_b = cur_ind1d(ce.ki) - step_ind1d(ce.kj);
+            double diff_c = step_ind1d(ce.ki) - cur_ind1d(ce.kj);
+            double diff_step = step_ind1d(ce.ki) - step_ind1d(ce.kj);
 
+            double a = curfactor * ce.dist_inv * (diff_cur * diff_cur);
+            double b = curfactor * ce.dist_inv * (diff_b * diff_b);
+            double c_val = curfactor * ce.dist_inv * (diff_c * diff_c);
+            double d = curfactor * ce.dist_inv * (diff_step * diff_step);
 
-        int num_pixel_nodes = sx * sy;
-        GraphType g(num_pixel_nodes + 2);
+            valsh(ce.ki) += std::max(0.0, c_val - a);
+            valsv(ce.ki) += std::max(0.0, a - c_val);
+            valsh(ce.kj) += std::max(0.0, d - c_val);
+            valsv(ce.kj) += std::max(0.0, c_val - d);
 
-        // Get property maps
-        boost::property_map<GraphType, boost::edge_capacity_t>::type capacity = boost::get(boost::edge_capacity, g);
-        boost::property_map<GraphType, boost::edge_reverse_t>::type rev = boost::get(boost::edge_reverse, g);
+            double temp_cross = b + c_val - a - d;
+            cross_vals[m] = temp_cross;
+            if (temp_cross > max_cross) max_cross = temp_cross;
+        }
 
-        // Add nodes and edges to the graph
-        auto source = boost::vertex(num_pixel_nodes, g);
-        auto sink = boost::vertex(num_pixel_nodes + 1, g);
+        VectorXd temp0(num_pixel_nodes);
+        for(int i = 0; i < num_pixel_nodes; ++i) {
+            temp0(i) = residual1D(static_cast<int>(cur_ind1d(i) + offset(i)));
+        }
 
-        for (size_t i = 0; i < A_values.size(); ++i) {
-            int u_idx = A_rows[i];
-            int v_idx = A_cols[i];
-            int cap = static_cast<int>(A_values[i]);
-            if (cap < 0) cap = 0;
+        double curmaxA_val = temp0.maxCoeff();
+        if (valsh.size() > 0) curmaxA_val = std::max(curmaxA_val, valsh.maxCoeff());
+        if (valsv.size() > 0) curmaxA_val = std::max(curmaxA_val, valsv.maxCoeff());
+        curmaxA_val = std::max(curmaxA_val, max_cross);
 
-            if (u_idx == 0) { // Source link
-                auto u = source;
-                auto v = boost::vertex(v_idx - 1, g);
-                auto e1 = boost::add_edge(u, v, g);
-                auto e2 = boost::add_edge(v, u, g);
-                capacity[e1.first] = cap;
-                capacity[e2.first] = 0;
-                rev[e1.first] = e2.first;
-                rev[e2.first] = e1.first;
-            } else if (v_idx == num_pixel_nodes + 1) { // Sink link
-                auto u = boost::vertex(u_idx - 1, g);
-                auto v = sink;
-                auto e1 = boost::add_edge(u, v, g);
-                auto e2 = boost::add_edge(v, u, g);
-                capacity[e1.first] = cap;
-                capacity[e2.first] = 0;
-                rev[e1.first] = e2.first;
-                rev[e2.first] = e1.first;
-            } else { // Neighbor link
-                auto u = boost::vertex(u_idx - 1, g);
-                auto v = boost::vertex(v_idx - 1, g);
-                auto e1 = boost::add_edge(u, v, g);
-                auto e2 = boost::add_edge(v, u, g);
-                capacity[e1.first] = cap;
-                capacity[e2.first] = 0; // Assuming directed edges for n-links
-                rev[e1.first] = e2.first;
-                rev[e2.first] = e1.first;
+        double infty = curmaxA_val > 0 ? curmaxA_val : 1e6;
+        VectorXd temp1(num_pixel_nodes);
+        for(int i = 0; i < num_pixel_nodes; ++i) {
+            if(step_ind1d(i) >= 1 && step_ind1d(i) <= num_fms) {
+                temp1(i) = residual1D(static_cast<int>(step_ind1d(i) + offset(i) - 1));
+            } else {
+                temp1(i) = infty;
             }
         }
 
-        boost::boykov_kolmogorov_max_flow(g, source, sink);
+        double scale_factor = curmaxA_val > 0 ? 1e6 / curmaxA_val : 1.0;
 
-        std::vector<bool> cut1(num_pixel_nodes + 2, true);
-        std::vector<bool> cut1b(num_pixel_nodes + 2, true);
-        cut1b[num_pixel_nodes + 1] = false;
-
-        boost::property_map<GraphType, boost::vertex_color_t>::type color = boost::get(boost::vertex_color, g);
+        double sum_A_cut1b = 0.0;
         for (int i = 0; i < num_pixel_nodes; ++i) {
-            if (color[boost::vertex(i, g)] == color[sink]) { // Part of the SINK side of the cut
-                cut1[i + 1] = false;
-            }
-        }
-        cut1[0] = true;
+            double v_src = valsh(i) + std::max(0.0, temp1(i) - temp0(i));
+            int cap_src = static_cast<int>(std::round(v_src * scale_factor));
+            capacity[source_edges[i]] = cap_src > 0 ? cap_src : 0;
 
-        double sum_A_cut1b = 0;
-        double sum_A_cut1 = 0;
-        for (size_t i = 0; i < A_values.size(); ++i) {
-            if (cut1b[A_rows[i]] && !cut1b[A_cols[i]]) sum_A_cut1b += A_values[i];
-            if (cut1[A_rows[i]] && !cut1[A_cols[i]]) sum_A_cut1 += A_values[i];
+            double v_sink = valsv(i) + std::max(0.0, temp0(i) - temp1(i));
+            int cap_sink = static_cast<int>(std::round(v_sink * scale_factor));
+            capacity[sink_edges[i]] = cap_sink > 0 ? cap_sink : 0;
+            if (cap_sink > 0) sum_A_cut1b += cap_sink;
         }
-         
-        MatrixXd cur_indST = cur_ind; 
+
+        for (size_t m = 0; m < cross_edges.size(); ++m) {
+            int cap = static_cast<int>(std::round(cross_vals[m] * scale_factor));
+            capacity[cross_edges[m].edge] = cap > 0 ? cap : 0;
+        }
+
+        int sum_A_cut1 = boost::boykov_kolmogorov_max_flow(g, source, sink);
+
         if (sum_A_cut1b > sum_A_cut1) {
-            MatrixXb cut_matrix(sx, sy);
+            boost::property_map<GraphType, boost::vertex_color_t>::type color = boost::get(boost::vertex_color, g);
             for (int i = 0; i < num_pixel_nodes; ++i) {
-                 cut_matrix(i % sx, i / sx) = (color[boost::vertex(i, g)] == color[sink]);
+                if (color[boost::vertex(i, g)] == color[sink]) {
+                    cur_ind(i % sx, i / sx) += cur_step(i % sx, i / sx);
+                }
             }
-            cur_indST = cur_ind + cur_step.cwiseProduct(cut_matrix.cast<double>());
         }
 
-        cur_ind = cur_indST;
         cur_ind = cur_ind.cwiseMax(1.0).cwiseMin(static_cast<double>(num_fms));
-        
-        for(int i=0; i<sx; ++i) for(int j=0; j<sy; ++j) {
+        for(int i = 0; i < sx; ++i) for(int j = 0; j < sy; ++j) {
             int index = static_cast<int>(round(cur_ind(i, j))) - 1;
             if (index >= 0 && index < fms.size()) fm(i, j) = fms(index);
         }
     }
+
 
     *fm_out = new double[sx * sy];
     memcpy(*fm_out, fm.data(), sx * sy * sizeof(double));
@@ -463,8 +477,7 @@ extern "C" {
         double** fm_out,
         bool** masksignal_out,
         const char* output_dir) {
-        
-        std::vector<std::complex<double>> images(images_in, images_in + (sx * sy * nTE * num_acqs));
+        std::vector<std::complex<double>> images; // Unused in graphCutIterations_cpp, avoid copying
         std::vector<double> TE(TE_in, TE_in + nTE);
         std::vector<double> fat_frequencies(fat_frequencies_in, fat_frequencies_in + num_fat_frequencies);
         std::vector<double> range_fm(range_fm_in, range_fm_in + 2);

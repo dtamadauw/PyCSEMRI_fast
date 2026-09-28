@@ -13,10 +13,13 @@ except ImportError:
     has_modern_resources = hasattr(resources, 'files')
 
 
-def decomposeGivenFieldMapAndDampings( imDataParams,algoParams,fieldmap,r2starWater,r2starFat ):
+_cpp_lib = None
 
+def _get_cpp_lib():
+    global _cpp_lib
+    if _cpp_lib is not None:
+        return _cpp_lib
 
-    # Load the shared library into ctypes
     lib_name = None
     if sys.platform.startswith('win'):
         lib_name = 'libdecomposeGivenFieldMapAndDampings.dll'
@@ -25,17 +28,34 @@ def decomposeGivenFieldMapAndDampings( imDataParams,algoParams,fieldmap,r2starWa
     elif sys.platform.startswith('darwin'): # macOS
         lib_name = 'libdecomposeGivenFieldMapAndDampings.dylib'
 
-    # Robust library loading across Python versions
     if has_modern_resources:
-        # Recommended approach for Python 3.9 - 3.12+
         lib_path = resources.files('pycsemri').joinpath(lib_name)
         with resources.as_file(lib_path) as path:
             cpp_lib = ctypes.CDLL(str(path))
     else:
-        # Fallback for Python 3.6 - 3.8
-        # resources.path is deprecated in newer versions but works in older ones
         with resources.path('pycsemri', lib_name) as path:
             cpp_lib = ctypes.CDLL(str(path))
+
+    c_double_p = ctypes.POINTER(ctypes.c_double)
+    cpp_func = cpp_lib.decomposeGivenFieldMapAndDampings_cpp
+    cpp_func.restype = None
+    cpp_func.argtypes = [
+        c_double_p, c_double_p, c_double_p, c_double_p, c_double_p, c_double_p, c_double_p, c_double_p,
+        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        ctypes.c_double, ctypes.c_int, 
+        c_double_p, c_double_p, # amps_out
+        ctypes.c_int, ctypes.c_int, # debug kx, ky
+        c_double_p, c_double_p, # B1_out
+        c_double_p, c_double_p, # B_out
+        c_double_p, c_double_p  # s_out
+    ]
+    _cpp_lib = cpp_lib
+    return _cpp_lib
+
+
+def decomposeGivenFieldMapAndDampings( imDataParams,algoParams,fieldmap,r2starWater,r2starFat ):
+    cpp_lib = _get_cpp_lib()
+
 
 
     # Prepare inputs for C++ function
@@ -71,19 +91,7 @@ def decomposeGivenFieldMapAndDampings( imDataParams,algoParams,fieldmap,r2starWa
     s_cpp_real = np.zeros((N, 1), dtype=np.float64)
     s_cpp_imag = np.zeros((N, 1), dtype=np.float64)
 
-
     cpp_func = cpp_lib.decomposeGivenFieldMapAndDampings_cpp
-    cpp_func.restype = None
-    cpp_func.argtypes = [
-        c_double_p, c_double_p, c_double_p, c_double_p, c_double_p, c_double_p, c_double_p, c_double_p,
-        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-        ctypes.c_double, ctypes.c_int, 
-        c_double_p, c_double_p, # amps_out
-        ctypes.c_int, ctypes.c_int, # debug kx, ky
-        c_double_p, c_double_p, # B1_out
-        c_double_p, c_double_p, # B_out
-        c_double_p, c_double_p  # s_out
-    ]
     
     #print("\nRunning C++ version...")
     cpp_func(

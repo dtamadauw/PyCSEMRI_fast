@@ -12,6 +12,50 @@ except ImportError:
     has_modern_resources = hasattr(resources, 'files')
 
 
+_lib = None
+
+def _get_lib():
+    global _lib
+    if _lib is not None:
+        return _lib
+
+    lib_name = None
+    if sys.platform.startswith('win'):
+        lib_name = 'libgraphCutIterations.dll'
+    elif sys.platform.startswith('linux'):
+        lib_name = 'libgraphCutIterations.so'
+    elif sys.platform.startswith('darwin'): # macOS
+        lib_name = 'libgraphCutIterations.dylib'
+
+    if has_modern_resources:
+        lib_path = resources.files('pycsemri').joinpath(lib_name)
+        with resources.as_file(lib_path) as path:
+            lib = ctypes.CDLL(str(path))
+    else:
+        with resources.path('pycsemri', lib_name) as path:
+            lib = ctypes.CDLL(str(path))
+
+    lib.graphCutIterations_c_wrapper.argtypes = [
+        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        np.ctypeslib.ndpointer(dtype=np.complex128, flags='C_CONTIGUOUS'),
+        np.ctypeslib.ndpointer(dtype=np.float64, flags='C_CONTIGUOUS'),
+        ctypes.c_double,
+        np.ctypeslib.ndpointer(dtype=np.float64, flags='C_CONTIGUOUS'),
+        ctypes.c_int, ctypes.c_double,
+        np.ctypeslib.ndpointer(dtype=np.float64, flags='C_CONTIGUOUS'),
+        ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        np.ctypeslib.ndpointer(dtype=np.float64, flags='C_CONTIGUOUS'),
+        np.ctypeslib.ndpointer(dtype=np.float64, flags='C_CONTIGUOUS'),
+        np.ctypeslib.ndpointer(dtype=np.float64, flags='C_CONTIGUOUS'),
+        ctypes.POINTER(ctypes.POINTER(ctypes.c_double)),
+        ctypes.POINTER(ctypes.POINTER(ctypes.c_bool)),
+        ctypes.c_char_p
+    ]
+    lib.graphCutIterations_c_wrapper.restype = None
+    _lib = lib
+    return _lib
+
+
 def graphCutIterations(imDataParams, algoParams, residual, lmap, cur_ind):
 
     residual_p = np.ascontiguousarray(residual, dtype=np.float64)
@@ -25,33 +69,8 @@ def graphCutIterations(imDataParams, algoParams, residual, lmap, cur_ind):
     sx, sy, N, C, num_acqs, phase = imDataParams['images'].shape
 
     CPP_OUTPUT_DIR = './'
+    lib = _get_lib()
 
-
-    # Load the shared library into ctypes
-    lib_name = None
-    if sys.platform.startswith('win'):
-        lib_name = 'libgraphCutIterations.dll'
-    elif sys.platform.startswith('linux'):
-        lib_name = 'libgraphCutIterations.so'
-    elif sys.platform.startswith('darwin'): # macOS
-        lib_name = 'libgraphCutIterations.dylib'
-
-    # Robust library loading across Python versions
-    if has_modern_resources:
-        # Recommended approach for Python 3.9 - 3.12+
-        lib_path = resources.files('pycsemri').joinpath(lib_name)
-        with resources.as_file(lib_path) as path:
-            lib = ctypes.CDLL(str(path))
-    else:
-        # Fallback for Python 3.6 - 3.8
-        # resources.path is deprecated in newer versions but works in older ones
-        with resources.path('pycsemri', lib_name) as path:
-            lib = ctypes.CDLL(str(path))
-
-
-    lib.graphCutIterations_c_wrapper.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, np.ctypeslib.ndpointer(dtype=np.complex128, flags='C_CONTIGUOUS'), np.ctypeslib.ndpointer(dtype=np.float64, flags='C_CONTIGUOUS'), ctypes.c_double, np.ctypeslib.ndpointer(dtype=np.float64, flags='C_CONTIGUOUS'), ctypes.c_int, ctypes.c_double, np.ctypeslib.ndpointer(dtype=np.float64, flags='C_CONTIGUOUS'), ctypes.c_int, ctypes.c_int, ctypes.c_int, np.ctypeslib.ndpointer(dtype=np.float64, flags='C_CONTIGUOUS'), np.ctypeslib.ndpointer(dtype=np.float64, flags='C_CONTIGUOUS'), np.ctypeslib.ndpointer(dtype=np.float64, flags='C_CONTIGUOUS'), ctypes.POINTER(ctypes.POINTER(ctypes.c_double)), ctypes.POINTER(ctypes.POINTER(ctypes.c_bool)), ctypes.c_char_p]
-
-    lib.graphCutIterations_c_wrapper.restype = None
 
     fm_out_ptr, mask_out_ptr = ctypes.POINTER(ctypes.c_double)(), ctypes.POINTER(ctypes.c_bool)()
 

@@ -15,9 +15,15 @@ target_include_directories(graphCutIterations PUBLIC
 # Set compile options for this specific target.
 target_compile_options(graphCutIterations PRIVATE -O3 -fPIC -w)
 
+find_package(OpenMP)
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(graphCutIterations PUBLIC OpenMP::OpenMP_CXX)
+endif()
+
 # The destination for the final library file.
 install(TARGETS graphCutIterations
     LIBRARY DESTINATION pycsemri
     ARCHIVE DESTINATION pycsemri
 )
+
 

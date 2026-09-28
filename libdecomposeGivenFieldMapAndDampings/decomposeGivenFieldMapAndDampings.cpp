@@ -81,10 +81,10 @@ void decomposeGivenFieldMapAndDampings_cpp(
         B1_out = B1;
     }
 
-    Eigen::Matrix<std::complex<double>, Eigen::Dynamic, 2, Eigen::RowMajor> B(N, 2);
-    Eigen::VectorXcd s(N); // This is a column vector by Eigen's convention.
-
     // Loop over each pixel to solve the least-squares problem.
+#ifdef _OPENMP
+    #pragma omp parallel for collapse(2) schedule(static)
+#endif
     for (int kx = 0; kx < sx; ++kx) {
         for (int ky = 0; ky < sy; ++ky) {
             const int pixel_1d_idx = kx * sy + ky;
@@ -92,39 +92,73 @@ void decomposeGivenFieldMapAndDampings_cpp(
             const double r2sW_val = r2starWater[pixel_1d_idx];
             const double r2sF_val = r2starFat[pixel_1d_idx];
 
-            // Construct the B matrix for the current pixel.
+            // Local buffers
+            double m00 = 0.0;
+            double m11 = 0.0;
+            std::complex<double> m01(0.0, 0.0);
+            std::complex<double> v0(0.0, 0.0);
+            std::complex<double> v1(0.0, 0.0);
+
+            // Construct B row by row and accumulate normal equations B^H * B and B^H * s
             for (int n = 0; n < N; ++n) {
-                std::complex<double> common_term = std::exp(I * 2.0 * PI * fm_val * t(n));
-                B(n, 0) = B1(n, 0) * common_term * std::exp(-r2sW_val * t(n));
-                B(n, 1) = B1(n, 1) * common_term * std::exp(-r2sF_val * t(n));
+                const std::complex<double> common_term = std::exp(I * 2.0 * PI * fm_val * t(n));
+                const std::complex<double> b0 = B1(n, 0) * common_term * std::exp(-r2sW_val * t(n));
+                const std::complex<double> b1 = B1(n, 1) * common_term * std::exp(-r2sF_val * t(n));
+                const std::complex<double> sn = images_vec[pixel_1d_idx * N + n];
+
+                m00 += std::norm(b0);
+                m11 += std::norm(b1);
+                m01 += std::conj(b0) * b1;
+                v0 += std::conj(b0) * sn;
+                v1 += std::conj(b1) * sn;
             }
-            
-            // Extract the signal vector 's' for the current pixel.
-            for (int n = 0; n < N; ++n) {
-                // Image layout is flattened (sx, sy, N)
-                s(n) = images_vec[pixel_1d_idx * N + n];
+
+            const double det = m00 * m11 - std::norm(m01);
+            std::complex<double> x0, x1;
+            if (det > 1e-14) {
+                const double inv_det = 1.0 / det;
+                x0 = (m11 * v0 - m01 * v1) * inv_det;
+                x1 = (-std::conj(m01) * v0 + m00 * v1) * inv_det;
+            } else {
+                // Robust fallback to QR if determinant is near-zero
+                Eigen::Matrix<std::complex<double>, Eigen::Dynamic, 2, Eigen::RowMajor> B(N, 2);
+                Eigen::VectorXcd s(N);
+                for (int n = 0; n < N; ++n) {
+                    std::complex<double> common_term = std::exp(I * 2.0 * PI * fm_val * t(n));
+                    B(n, 0) = B1(n, 0) * common_term * std::exp(-r2sW_val * t(n));
+                    B(n, 1) = B1(n, 1) * common_term * std::exp(-r2sF_val * t(n));
+                    s(n) = images_vec[pixel_1d_idx * N + n];
+                }
+                Eigen::Vector2cd x = B.colPivHouseholderQr().solve(s);
+                x0 = x(0);
+                x1 = x(1);
             }
-            
-            // Solve the linear system B * x = s for x (the amplitudes).
-            Eigen::Vector2cd x = B.colPivHouseholderQr().solve(s);
 
             // Store the resulting amplitudes in the output arrays.
             // Output amps layout is (sx, sy, 2, C=1)
             const int amps_base_idx = pixel_1d_idx * 2;
-            amps_out_real[amps_base_idx] = x(0).real();
-            amps_out_imag[amps_base_idx] = x(0).imag();
-            amps_out_real[amps_base_idx + 1] = x(1).real();
-            amps_out_imag[amps_base_idx + 1] = x(1).imag();
+            amps_out_real[amps_base_idx] = x0.real();
+            amps_out_imag[amps_base_idx] = x0.imag();
+            amps_out_real[amps_base_idx + 1] = x1.real();
+            amps_out_imag[amps_base_idx + 1] = x1.imag();
             
             // If this is the designated debug pixel, save its intermediate B and s values.
             if (is_debug_run && kx == debug_kx && ky == debug_ky) {
-                 ComplexMapView<Eigen::Dynamic, 2, Eigen::RowMajor> B_out(B_out_real, B_out_imag, N, 2);
-                 B_out = B;
-                 
-                 // For the 's' vector, we must use ColMajor to satisfy Eigen's static assert.
-                 ComplexMapView<Eigen::Dynamic, 1, Eigen::ColMajor> s_out(s_out_real, s_out_imag, N, 1);
-                 s_out = s;
+                Eigen::Matrix<std::complex<double>, Eigen::Dynamic, 2, Eigen::RowMajor> B(N, 2);
+                Eigen::VectorXcd s(N);
+                for (int n = 0; n < N; ++n) {
+                    std::complex<double> common_term = std::exp(I * 2.0 * PI * fm_val * t(n));
+                    B(n, 0) = B1(n, 0) * common_term * std::exp(-r2sW_val * t(n));
+                    B(n, 1) = B1(n, 1) * common_term * std::exp(-r2sF_val * t(n));
+                    s(n) = images_vec[pixel_1d_idx * N + n];
+                }
+                ComplexMapView<Eigen::Dynamic, 2, Eigen::RowMajor> B_out(B_out_real, B_out_imag, N, 2);
+                B_out = B;
+                
+                ComplexMapView<Eigen::Dynamic, 1, Eigen::ColMajor> s_out(s_out_real, s_out_imag, N, 1);
+                s_out = s;
             }
         }
     }
 }
+

@@ -86,35 +86,28 @@ void findLocalMinima_cpp(
     for (int kx = 0; kx < sx; ++kx) {
         for (int ky = 0; ky < sy; ++ky) {
             if (masksignal_out(kx, ky)) {
-                auto voxel_residual_slice = residual.chip(kx, 1).chip(ky, 1);
+                double minres = residual(0, kx, ky);
+                double maxres = residual(0, kx, ky);
+                for (int i = 1; i < L; ++i) {
+                    double v = residual(i, kx, ky);
+                    if (v < minres) minres = v;
+                    if (v > maxres) maxres = v;
+                }
+                double thresh = minres + 0.3 * (maxres - minres);
 
-                Eigen::Tensor<double, 0, Eigen::RowMajor> minres_tensor = voxel_residual_slice.minimum();
-                double minres = minres_tensor();
-
-                Eigen::Tensor<double, 0, Eigen::RowMajor> maxres_tensor = voxel_residual_slice.maximum();
-                double maxres = maxres_tensor();
-
-
-                Eigen::Tensor<double, 1, Eigen::RowMajor> dres_slice(L-1);
-                dres_slice = dres.chip(kx,1).chip(ky,1);
-
-                Eigen::Tensor<double, 1, Eigen::RowMajor> temp_dres_padded(L);
-                temp_dres_padded.setZero();
-                temp_dres_padded.slice(Eigen::array<long, 1>{1}, Eigen::array<long, 1>{L - 1}) = dres_slice;
-
-                Eigen::Tensor<bool, 1, Eigen::RowMajor> temp_logical_part1 = temp_dres_padded < 0.0;
-                Eigen::Tensor<bool, 1, Eigen::RowMajor> temp_logical_part2 = roll_negative_one((temp_dres_padded > 0.0));
-                Eigen::Tensor<bool, 1, Eigen::RowMajor> temp_logical_part3 = voxel_residual_slice < (minres + 0.3 * (maxres - minres));
-
-                Eigen::Tensor<bool, 1, Eigen::RowMajor> temp = temp_logical_part1 && temp_logical_part2 && temp_logical_part3;
-
-                Eigen::Tensor<long, 0, Eigen::RowMajor> num_minima_tensor = temp.cast<long>().sum();
-                long num_minima_here = num_minima_tensor();
+                int num_minima_here = 0;
+                int local_indices[128];
+                for (int i = 1; i < L - 1; ++i) {
+                    double v = residual(i, kx, ky);
+                    if (v < residual(i - 1, kx, ky) && v < residual(i + 1, kx, ky) && v < thresh) {
+                        local_indices[num_minima_here++] = i;
+                    }
+                }
 
                 if (num_minima_here > 0) {
-                    if (debug) {
-                        double* temp_dump = new double[L];
-                        for(int i=0; i<L; ++i) temp_dump[i] = temp(i);
+                    if (debug && intermediates) {
+                        double* temp_dump = new double[L]();
+                        for(int i = 0; i < num_minima_here; ++i) temp_dump[local_indices[i]] = 1.0;
                         intermediates->temp_steps->push_back(temp_dump);
                         intermediates->temp_kx->push_back(kx);
                         intermediates->temp_ky->push_back(ky);
@@ -131,24 +124,18 @@ void findLocalMinima_cpp(
                         resLocalMinima = new_res;
                     }
 
-                    std::vector<int> indices;
-                    for (int i = 0; i < L; ++i) {
-                        if (temp(i)) {
-                            indices.push_back(i);
-                        }
-                    }
-
                     // Clear the column before filling
                     resLocalMinima.chip(ky, 2).chip(kx, 1).setZero();
 
-                    for (size_t i = 0; i < indices.size(); ++i) {
-                        resLocalMinima(i, kx, ky) = indices[i];
+                    for (int i = 0; i < num_minima_here; ++i) {
+                        resLocalMinima(i, kx, ky) = local_indices[i];
                     }
                 }
                 numMinimaPerVoxel(kx, ky) = num_minima_here;
             }
         }
     }
+
 
     resLocalMinima_rows = resLocalMinima.dimension(0);
     resLocalMinima_out_vec.assign(resLocalMinima.data(), resLocalMinima.data() + resLocalMinima.size());

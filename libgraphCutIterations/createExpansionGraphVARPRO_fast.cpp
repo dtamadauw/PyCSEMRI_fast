@@ -124,110 +124,64 @@ void createExpansionGraphVARPRO_fast_cpp(
         }
     }
     */
-
-    RowVectorXd valsh = RowVectorXd::Zero(s);
-    VectorXd valsv = VectorXd::Zero(s);
-    
-    std::vector<double> allIndCross;
-    std::vector<double> allValsCross;
-
-    MatrixXXd X(sx, sy), Y(sx, sy);
-    for(int i=0; i<sx; ++i) for(int j=0; j<sy; ++j) { X(i,j) = i + 1; Y(i,j) = j + 1; }
-
 #ifdef DEBUG_OUTPUT
     std::ofstream loop_debug_file("cpp_loop_debug.txt");
 #endif
     // --------------------------------------------------------------------
-    //  Main Loop: Calculate Pairwise Clique Costs
+    //  Main Loop: Calculate Pairwise Clique Costs directly
     // --------------------------------------------------------------------
+    VectorXd valsh = VectorXd::Zero(s);
+    VectorXd valsv = VectorXd::Zero(s);
+
+    struct CrossEntry {
+        int u;
+        int v;
+        double val;
+    };
+    std::vector<CrossEntry> cross_entries;
+    cross_entries.reserve(s * ((2 * size_clique + 1) * (2 * size_clique + 1) - 1));
+
+    double max_cross = 0.0;
+
     for (int dx = -size_clique; dx <= size_clique; ++dx) {
         for (int dy = -size_clique; dy <= size_clique; ++dy) {
             double dist_sq = static_cast<double>(dx * dx + dy * dy);
             if (dist_sq == 0) continue;
             double dist_inv = 1.0 / std::sqrt(dist_sq);
 
-            std::vector<bool> validmapi_mask(s, false);
-            std::vector<bool> validmapj_mask(s, false);
-            for(int r=0; r<sx; ++r) {
-                for(int c=0; c<sy; ++c) {
-                    long long flat_idx = c * sx + r;
-                    if (X(r, c) + dx >= 1 && X(r, c) + dx <= sx && Y(r, c) + dy >= 1 && Y(r, c) + dy <= sy) {
-                        validmapi_mask[flat_idx] = true;
-                    }
-                    if (X(r, c) - dx >= 1 && X(r, c) - dx <= sx && Y(r, c) - dy >= 1 && Y(r, c) - dy <= sy) {
-                        validmapj_mask[flat_idx] = true;
-                    }
+            for (int c = 0; c < sy; ++c) {
+                int c_prime = c + dy;
+                if (c_prime < 0 || c_prime >= sy) continue;
+                for (int r = 0; r < sx; ++r) {
+                    int r_prime = r + dx;
+                    if (r_prime < 0 || r_prime >= sx) continue;
+                    int ki = c * sx + r;
+                    int kj = c_prime * sx + r_prime;
+
+                    double curfactor = std::min(factor1d(ki), factor1d(kj));
+                    double diff_cur = cur_ind1d(ki) - cur_ind1d(kj);
+                    double diff_b = cur_ind1d(ki) - step_ind1d(kj);
+                    double diff_c = step_ind1d(ki) - cur_ind1d(kj);
+                    double diff_step = step_ind1d(ki) - step_ind1d(kj);
+
+                    double a = curfactor * dist_inv * (diff_cur * diff_cur);
+                    double b = curfactor * dist_inv * (diff_b * diff_b);
+                    double c_val = curfactor * dist_inv * (diff_c * diff_c);
+                    double d = curfactor * dist_inv * (diff_step * diff_step);
+
+                    valsh(ki) += std::max(0.0, c_val - a);
+                    valsv(ki) += std::max(0.0, a - c_val);
+                    valsh(kj) += std::max(0.0, d - c_val);
+                    valsv(kj) += std::max(0.0, c_val - d);
+
+                    double temp_cross = b + c_val - a - d;
+                    cross_entries.push_back({ki + 1, kj + 1, temp_cross});
+                    if (temp_cross > max_cross) max_cross = temp_cross;
                 }
             }
-            
-            std::vector<double> factor_i, factor_j, cur_i, cur_j, step_i, step_j;
-            std::vector<long long> Sh, Sv; 
-
-            for(long long k=0; k<s; ++k) if(validmapi_mask[k]) {
-                factor_i.push_back(factor1d(k)); cur_i.push_back(cur_ind1d(k));
-                step_i.push_back(step_ind1d(k)); Sh.push_back(k + 1);
-            }
-            for(long long k=0; k<s; ++k) if(validmapj_mask[k]) {
-                factor_j.push_back(factor1d(k)); cur_j.push_back(cur_ind1d(k));
-                step_j.push_back(step_ind1d(k)); Sv.push_back(k + 1);
-            }
-            
-            if (factor_i.size() != factor_j.size()) continue;
-
-            VectorXd a(factor_i.size()), b(factor_i.size()), c(factor_i.size()), d(factor_i.size());
-            for(size_t k=0; k<factor_i.size(); ++k){
-                double curfactor = std::min(factor_i[k], factor_j[k]);
-                a(k) = curfactor * dist_inv * std::pow(cur_i[k] - cur_j[k], 2);
-                b(k) = curfactor * dist_inv * std::pow(cur_i[k] - step_j[k], 2);
-                c(k) = curfactor * dist_inv * std::pow(step_i[k] - cur_j[k], 2);
-                d(k) = curfactor * dist_inv * std::pow(step_i[k] - step_j[k], 2);
-            }
-
-            RowVectorXd t1_sh = RowVectorXd::Zero(s);
-            for(size_t k=0, i_idx=0; k<s; ++k) if(validmapi_mask[k]) t1_sh(k) = std::max(0.0, c(i_idx) - a(i_idx++));
-            valsh += t1_sh;
-
-            VectorXd t1_sv = VectorXd::Zero(s);
-            for(size_t k=0, i_idx=0; k<s; ++k) if(validmapi_mask[k]) t1_sv(k) = std::max(0.0, a(i_idx) - c(i_idx++));
-            valsv += t1_sv;
-
-            RowVectorXd t2_sh = RowVectorXd::Zero(s);
-            for(size_t k=0, j_idx=0; k<s; ++k) if(validmapj_mask[k]) t2_sh(k) = std::max(0.0, d(j_idx) - c(j_idx++));
-            valsh += t2_sh;
-            
-            VectorXd t2_sv = VectorXd::Zero(s);
-            for(size_t k=0, j_idx=0; k<s; ++k) if(validmapj_mask[k]) t2_sv(k) = std::max(0.0, c(j_idx) - d(j_idx++));
-            valsv += t2_sv;
-
-            VectorXd temp_cross = b + c - a - d;
-            //auto ravel_c_idx = [&](long long r_one, long long c_one, long long num_cols) { return (r_one - 1) * num_cols + (c_one - 1); };
-            
-            std::vector<double> indcross_this_iteration;
-            for(size_t k=0; k<Sh.size(); ++k) {
-                double flat_idx = ravel_c_style(Sh[k], Sv[k], num_nodes);
-                indcross_this_iteration.push_back(flat_idx);
-            }
-            allIndCross.insert(allIndCross.end(), indcross_this_iteration.begin(), indcross_this_iteration.end());
-            allValsCross.insert(allValsCross.end(), temp_cross.data(), temp_cross.data() + temp_cross.size());
-            
-
-            #ifdef DEBUG_OUTPUT
-                write_debug_matrix(loop_debug_file, "cpp_a_dx" + std::to_string(dx) + "_dy" + std::to_string(dy), a);
-                write_debug_matrix(loop_debug_file, "cpp_c_dx" + std::to_string(dx) + "_dy" + std::to_string(dy), c);
-                write_debug_matrix(loop_debug_file, "cpp_d_dx" + std::to_string(dx) + "_dy" + std::to_string(dy), d);
-                write_debug_vector(loop_debug_file, "cpp_Sh_dx" + std::to_string(dx) + "_dy" + std::to_string(dy), Sh);
-                write_debug_vector(loop_debug_file, "cpp_Sv_dx" + std::to_string(dx) + "_dy" + std::to_string(dy), Sv);
-                write_debug_vector(loop_debug_file, "cpp_indcross_dx" + std::to_string(dx) + "_dy" + std::to_string(dy), indcross_this_iteration);
-                std::ofstream loop_num_nodes_file("cpp_loop_num_nodes_debug.txt");
-                loop_num_nodes_file << "num_nodes_check\n1 1\n" << num_nodes << "\n"; // Add this line
-                loop_num_nodes_file.close();
-            #endif
         }
     }
-#ifdef DEBUG_OUTPUT
-    loop_debug_file.close();
-#endif
-    
+
     VectorXd offset(s);
     for(int i=0; i<s; ++i) offset(i) = i * L;
 
@@ -248,12 +202,8 @@ void createExpansionGraphVARPRO_fast_cpp(
     double curmaxA_val = temp0.maxCoeff();
     if (valsh.size() > 0) curmaxA_val = std::max(curmaxA_val, valsh.maxCoeff());
     if (valsv.size() > 0) curmaxA_val = std::max(curmaxA_val, valsv.maxCoeff());
-    if(!allValsCross.empty()) {
-        double max_cross = 0;
-        for(double v : allValsCross) max_cross = std::max(max_cross, v);
-        curmaxA_val = std::max(curmaxA_val, max_cross);
-    }
-    
+    curmaxA_val = std::max(curmaxA_val, max_cross);
+
     double infty = curmaxA_val > 0 ? curmaxA_val : 1e6;
     VectorXd temp1(s);
     for(int i=0; i<s; ++i){
@@ -264,67 +214,47 @@ void createExpansionGraphVARPRO_fast_cpp(
         }
     }
 
-    RowVectorXd values1 = valsh.array() + (temp1 - temp0).transpose().array().cwiseMax(0);
-    VectorXd values2 = valsv.array() + (temp0 - temp1).array().cwiseMax(0);
-
-    std::vector<double> indAll, valuesAll;
-    indAll.reserve(2 * s + allIndCross.size());
-    valuesAll.reserve(2 * s + allValsCross.size());
-    
-    auto ravel_f = [&](long long r_one, long long c_one, long long num_rows) { return (c_one) * num_rows + (r_one); };
-    
-    for(long long i=0; i<s; ++i) { indAll.push_back(ravel_f(1, i + 1, num_nodes) - 1.0); valuesAll.push_back(values1(i)); }
-    for(long long i=0; i<s; ++i) { indAll.push_back(ravel_f(i + 1, num_nodes-1, num_nodes)); valuesAll.push_back(values2(i)); }
-    for(size_t i=0; i<allIndCross.size(); ++i) { indAll.push_back(allIndCross[i]); valuesAll.push_back(allValsCross[i]); }
-    
-    std::vector<SortPair> pairs;
-    for(size_t i = 0; i < indAll.size(); ++i) pairs.push_back({indAll[i], valuesAll[i]});
-    std::sort(pairs.begin(), pairs.end(), comparePairs);
-    
     double scale_factor = curmaxA_val > 0 ? maxA / curmaxA_val : 1.0;
-    
-    std::vector<Eigen::Triplet<double>> triplets;
-    long long total_elements = num_nodes * num_nodes;
-    auto unravel_f = [&](long long flat, long long nrows, int& r, int& c){
-        long long wrapped_flat = (flat % total_elements + total_elements) % total_elements;
-        r = static_cast<int>(wrapped_flat % nrows);
-        c = static_cast<int>(wrapped_flat / nrows);
-    };
-    
-    std::vector<double> cpp_indAllSort, cpp_xind, cpp_yind, cpp_p_val;
-    
-    for(const auto& p : pairs){
-        int r, c;
-        unravel_f(static_cast<long long>(p.ind), num_nodes, r, c);
-        if (r >= 0 && r < num_nodes && c >= 0 && c < num_nodes) {
-            triplets.emplace_back(r, c, p.val);
-            cpp_xind.push_back(r);
-            cpp_yind.push_back(c);
-            cpp_p_val.push_back(p.val);
+
+    final_values.clear();
+    final_rows.clear();
+    final_cols.clear();
+    final_values.reserve(2 * s + cross_entries.size());
+    final_rows.reserve(2 * s + cross_entries.size());
+    final_cols.reserve(2 * s + cross_entries.size());
+
+    // Source links: row 0, col i+1
+    for (int i = 0; i < s; ++i) {
+        double v = valsh(i) + std::max(0.0, temp1(i) - temp0(i));
+        double scaled_val = std::round(v * scale_factor);
+        if (scaled_val > 0) {
+            final_values.push_back(scaled_val);
+            final_rows.push_back(0);
+            final_cols.push_back(i + 1);
         }
     }
 
-    
-
-    //printf("scale_factor: %lf\n", scale_factor);
-
-
-    Eigen::SparseMatrix<double> A_intermediate(num_nodes, num_nodes);
-    if (!triplets.empty()) {
-        A_intermediate.setFromTriplets(triplets.begin(), triplets.end());
-    }
-
-    // Step 3: Iterate through the correctly summed matrix, scale, round, and filter.
-    for (int k_outer=0; k_outer<A_intermediate.outerSize(); ++k_outer) {
-        for (Eigen::SparseMatrix<double>::InnerIterator it(A_intermediate,k_outer); it; ++it) {
-            double scaled_val = std::round(it.value() * scale_factor);
-            if (scaled_val > 0) {
-                final_values.push_back(scaled_val);
-                final_rows.push_back(it.row());
-                final_cols.push_back(it.col());
-            }
+    // Sink links: row i+1, col num_nodes - 1
+    for (int i = 0; i < s; ++i) {
+        double v = valsv(i) + std::max(0.0, temp0(i) - temp1(i));
+        double scaled_val = std::round(v * scale_factor);
+        if (scaled_val > 0) {
+            final_values.push_back(scaled_val);
+            final_rows.push_back(i + 1);
+            final_cols.push_back(static_cast<int>(num_nodes - 1));
         }
     }
+
+    // Cross links:
+    for (const auto& ce : cross_entries) {
+        double scaled_val = std::round(ce.val * scale_factor);
+        if (scaled_val > 0) {
+            final_values.push_back(scaled_val);
+            final_rows.push_back(ce.u);
+            final_cols.push_back(ce.v);
+        }
+    }
+
 
 
     #ifdef DEBUG_OUTPUT
