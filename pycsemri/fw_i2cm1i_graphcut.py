@@ -10,7 +10,7 @@ from pycsemri.estimateR2starGivenFieldmap import estimateR2starGivenFieldmap
 from pycsemri.decomposeGivenFieldMapAndDampings import decomposeGivenFieldMapAndDampings
 from pycsemri.graphCutIterations import graphCutIterations
 import scipy.io
-from scipy.interpolate import griddata
+from scipy.interpolate import RectBivariateSpline
 import os # Import the os module
 import time
 
@@ -89,16 +89,9 @@ def fw_i2cm1i_graphcut(imDataParams_in, algoParams_in):
     #fm, masksignal = graphCutIterations_native(imDataParams, algoParams, residual, lmap, cur_ind)
     if SUBSAMPLE > 1:
         fmlowres = fm
-        SUBX, SUBY = np.meshgrid(subY, subX)
-        ALLX, ALLY = np.meshgrid(allY, allX)
-        points = np.vstack([SUBX.ravel(), SUBY.ravel()]).T
-        values = fmlowres.flatten()
-        values_mask = masksignal.flatten()
-        grid_points = np.vstack([ALLX.ravel(), ALLY.ravel()]).T
-        fm = griddata(points, values, grid_points, method='cubic').reshape(ALLX.shape)
-        masksignal = griddata(points, values_mask, grid_points, method='cubic').reshape(ALLX.shape)
+        fm = RectBivariateSpline(subX, subY, fmlowres, kx=3, ky=3)(allX, allY, grid=True)
+        masksignal = RectBivariateSpline(subX, subY, masksignal.astype(np.float64), kx=3, ky=3)(allX, allY, grid=True)
         fm[np.isnan(fm)] = 0
-        # Replace NaN with 0
         masksignal[np.isnan(masksignal)] = 0
 
         

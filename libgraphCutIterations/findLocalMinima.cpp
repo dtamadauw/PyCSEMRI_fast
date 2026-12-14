@@ -100,7 +100,7 @@ void findLocalMinima_cpp(
                 for (int i = 1; i < L - 1; ++i) {
                     double v = residual(i, kx, ky);
                     if (v < residual(i - 1, kx, ky) && v < residual(i + 1, kx, ky) && v < thresh) {
-                        local_indices[num_minima_here++] = i;
+                        local_indices[num_minima_here++] = i + 1;
                     }
                 }
 
@@ -118,7 +118,7 @@ void findLocalMinima_cpp(
                         Eigen::Tensor<double, 3, Eigen::RowMajor> new_res(num_minima_here, sx, sy);
                         new_res.setZero();
 
-                        Eigen::array<long, 3> offsets = {rows_to_add, 0, 0};
+                        Eigen::array<long, 3> offsets = {0, 0, 0};
                         Eigen::array<long, 3> extents = {resLocalMinima.dimension(0), sx, sy};
                         new_res.slice(offsets, extents) = resLocalMinima;
                         resLocalMinima = new_res;

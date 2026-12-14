@@ -222,8 +222,8 @@ void graphCutIterations_cpp(
                 boost::property<boost::vertex_predecessor_t, traits::edge_descriptor> > > > >,
 
         // Edge properties bundle
-        boost::property<boost::edge_capacity_t, int,
-        boost::property<boost::edge_residual_capacity_t, int,
+        boost::property<boost::edge_capacity_t, long long,
+        boost::property<boost::edge_residual_capacity_t, long long,
             boost::property<boost::edge_reverse_t, traits::edge_descriptor> > >
     > GraphType;
 
@@ -394,7 +394,7 @@ void graphCutIterations_cpp(
 
         VectorXd temp0(num_pixel_nodes);
         for(int i = 0; i < num_pixel_nodes; ++i) {
-            temp0(i) = residual1D(static_cast<int>(cur_ind1d(i) + offset(i)));
+            temp0(i) = residual1D(static_cast<int>(cur_ind1d(i) + offset(i) - 1));
         }
 
         double curmaxA_val = temp0.maxCoeff();
@@ -417,23 +417,23 @@ void graphCutIterations_cpp(
         double sum_A_cut1b = 0.0;
         for (int i = 0; i < num_pixel_nodes; ++i) {
             double v_src = valsh(i) + std::max(0.0, temp1(i) - temp0(i));
-            int cap_src = static_cast<int>(std::round(v_src * scale_factor));
+            long long cap_src = static_cast<long long>(std::round(v_src * scale_factor));
             capacity[source_edges[i]] = cap_src > 0 ? cap_src : 0;
 
             double v_sink = valsv(i) + std::max(0.0, temp0(i) - temp1(i));
-            int cap_sink = static_cast<int>(std::round(v_sink * scale_factor));
+            long long cap_sink = static_cast<long long>(std::round(v_sink * scale_factor));
             capacity[sink_edges[i]] = cap_sink > 0 ? cap_sink : 0;
-            if (cap_sink > 0) sum_A_cut1b += cap_sink;
+            if (cap_sink > 0) sum_A_cut1b += static_cast<double>(cap_sink);
         }
 
         for (size_t m = 0; m < cross_edges.size(); ++m) {
-            int cap = static_cast<int>(std::round(cross_vals[m] * scale_factor));
+            long long cap = static_cast<long long>(std::round(cross_vals[m] * scale_factor));
             capacity[cross_edges[m].edge] = cap > 0 ? cap : 0;
         }
 
-        int sum_A_cut1 = boost::boykov_kolmogorov_max_flow(g, source, sink);
+        long long sum_A_cut1 = boost::boykov_kolmogorov_max_flow(g, source, sink);
 
-        if (sum_A_cut1b > sum_A_cut1) {
+        if (sum_A_cut1b > static_cast<double>(sum_A_cut1)) {
             boost::property_map<GraphType, boost::vertex_color_t>::type color = boost::get(boost::vertex_color, g);
             for (int i = 0; i < num_pixel_nodes; ++i) {
                 if (color[boost::vertex(i, g)] == color[sink]) {
