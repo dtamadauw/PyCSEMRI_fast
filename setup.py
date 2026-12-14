@@ -8,14 +8,14 @@ with open("README.md", "r", encoding="utf-8") as fh:
 
 setup(
     name="pycsemri",
-    version="0.2.7", # Bump version for estimateR2starGivenFieldmap and computeResidual acceleration
+    version="0.2.8", # Bump version for estimateR2starGivenFieldmap and computeResidual acceleration
     description="A package for CSEMRI with C++ accelerated components.",
     long_description=long_description,
     long_description_content_type="text/markdown",
     
     author="Daiki Tamada",
     author_email="dtamada@wisc.edu",
-    url="https://github.com/your-username/PyCSEMRI_fast",
+    url="https://github.com/dtamadauw/PyCSEMRI_fast",
     license="Mozilla Public License 2.0 (MPL 2.0)",
     
     # This now points to your new directory name
