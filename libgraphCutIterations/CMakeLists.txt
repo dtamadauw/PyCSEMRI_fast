@@ -13,7 +13,8 @@ target_include_directories(graphCutIterations PUBLIC
 )
 
 # Set compile options for this specific target.
-target_compile_options(graphCutIterations PRIVATE -O3 -fPIC -w)
+target_compile_definitions(graphCutIterations PRIVATE NDEBUG EIGEN_NO_DEBUG)
+target_compile_options(graphCutIterations PRIVATE -O3 -march=native -fPIC -w)
 
 find_package(OpenMP)
 if(OpenMP_CXX_FOUND)

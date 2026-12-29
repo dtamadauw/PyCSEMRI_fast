@@ -100,7 +100,11 @@ def fw_i2cm1i_graphcut(imDataParams_in, algoParams_in):
 
 
     #start = time.time()
-    r2starmap, residual_r2s = estimateR2starGivenFieldmap(imDataParams, algoParams, fm)
+    r2starmap, _ = estimateR2starGivenFieldmap(
+        imDataParams, algoParams, fm,
+        return_residual=False,
+        num_threads=algoParams.get('num_threads', 0)
+    )
     #end = time.time()
     #print("Process Time estimateR2starGivenFieldmap: %f" % (end - start))
 

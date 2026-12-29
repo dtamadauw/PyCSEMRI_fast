@@ -31,11 +31,11 @@ void findLocalMinima_cpp(
     // Get dimensions
     Eigen::array<long, 3> dims = {L, sx, sy};
 
-    // Calculate dres = np.diff(residual, axis=0)
-    Eigen::Tensor<double, 3, Eigen::RowMajor> dres(L - 1, sx, sy);
-    dres = residual.slice(Eigen::array<long, 3>{1, 0, 0}, Eigen::array<long, 3>{L - 1, sx, sy}) -
-           residual.slice(Eigen::array<long, 3>{0, 0, 0}, Eigen::array<long, 3>{L - 1, sx, sy});
+    // Calculate dres = np.diff(residual, axis=0) only when debugging
     if (debug) {
+        Eigen::Tensor<double, 3, Eigen::RowMajor> dres(L - 1, sx, sy);
+        dres = residual.slice(Eigen::array<long, 3>{1, 0, 0}, Eigen::array<long, 3>{L - 1, sx, sy}) -
+               residual.slice(Eigen::array<long, 3>{0, 0, 0}, Eigen::array<long, 3>{L - 1, sx, sy});
         intermediates->dres = new double[(L - 1) * sx * sy];
         Eigen::Map<Eigen::Matrix<double, -1, -1, Eigen::RowMajor>>(intermediates->dres, (L - 1), sx * sy) =
             Eigen::Map<const Eigen::Matrix<double, -1, -1, Eigen::RowMajor>>(dres.data(), L-1, sx*sy);

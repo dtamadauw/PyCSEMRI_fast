@@ -69,7 +69,7 @@ def graphCutIterations(imDataParams, algoParams, residual, lmap, cur_ind):
     residual_p = np.ascontiguousarray(residual, dtype=np.float64)
     lmap_p = np.ascontiguousarray(lmap, dtype=np.float64)
     cur_ind_p = np.ascontiguousarray(cur_ind, dtype=np.float64)
-    images = np.ascontiguousarray(imDataParams['images'], dtype=np.complex128)
+    images = np.empty((0,), dtype=np.complex128)  # Unused by C++ wrapper; avoid copying full image buffer
     TE = np.ascontiguousarray(imDataParams['TE'], dtype=np.float64)
     fat_freq_list = algoParams['species'][1]['frequency']
     fat_freq = np.ascontiguousarray(fat_freq_list, dtype=np.float64)
